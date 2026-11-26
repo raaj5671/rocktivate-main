@@ -453,6 +453,10 @@ GoRouter createRouter(AppStateNotifier appStateNotifier) => GoRouter(
               'version',
               ParamType.String,
             ),
+            verse: params.getParam(
+              'verse',
+              ParamType.String,
+            ),
           ),
         ),
         FFRoute(

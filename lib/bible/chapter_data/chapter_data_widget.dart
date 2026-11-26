@@ -219,6 +219,7 @@ class _ChapterPage extends StatefulWidget {
     this.onContentReady,
     this.onVerseTap,
     this.highlightColorFor,
+    this.focusVerseNumber,
   });
 
   final String? bibleId;
@@ -234,14 +235,36 @@ class _ChapterPage extends StatefulWidget {
   final void Function(_BibleVerse verse, String reference, String chapterId)?
       onVerseTap;
   final Color? Function(String verseNumber)? highlightColorFor;
+  // Verse to scroll to and mark when the page opens (e.g. tapped from Saved
+  // Verses / Recent Verses / search). Null for normal reading.
+  final String? focusVerseNumber;
 
   @override
   State<_ChapterPage> createState() => _ChapterPageState();
 }
 
+const _kFocusVerseColor = Color(0xFFD4AF37);
+
 class _ChapterPageState extends State<_ChapterPage> {
   late final Future<ApiCallResponse> _future;
   bool _notifiedContentReady = false;
+  final GlobalKey _focusVerseKey = GlobalKey();
+  bool _scrolledToFocus = false;
+
+  void _scrollToFocusVerse() {
+    if (_scrolledToFocus) return;
+    _scrolledToFocus = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _focusVerseKey.currentContext;
+      if (target == null) return;
+      Scrollable.ensureVisible(
+        target,
+        alignment: 0.25,
+        duration: const Duration(milliseconds: 450),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
 
   @override
   void initState() {
@@ -301,95 +324,127 @@ class _ChapterPageState extends State<_ChapterPage> {
           });
         }
 
+        // The floating chevron/play row (and, once scrolled to the end,
+        // the app-wide tab bar beneath it) are overlays on top of this
+        // full-screen content (see extendBody on the Scaffold), not
+        // something that reserves layout space — so without enough
+        // bottom padding here the last few verses stay hidden behind
+        // them even at full scroll, the same issue Home's card grid had.
+        const listPadding = EdgeInsets.only(top: 16.0, bottom: 140.0);
+
+        final focusVerse = widget.focusVerseNumber;
+        final hasFocusVerse = focusVerse != null &&
+            items.any((i) => i is _BibleVerse && i.number == focusVerse);
+        if (hasFocusVerse) {
+          // A lazy ListView wouldn't have built the target verse yet, so
+          // lay the whole chapter out (a few hundred rows at most) and
+          // scroll the focused verse into view.
+          _scrollToFocusVerse();
+          return SingleChildScrollView(
+            padding: listPadding,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < items.length; i++)
+                  _buildItem(items[i], focusVerse),
+              ],
+            ),
+          );
+        }
+
         return ListView.builder(
-          // The floating chevron/play row (and, once scrolled to the end,
-          // the app-wide tab bar beneath it) are overlays on top of this
-          // full-screen content (see extendBody on the Scaffold), not
-          // something that reserves layout space — so without enough
-          // bottom padding here the last few verses stay hidden behind
-          // them even at full scroll, the same issue Home's card grid had.
-          padding: const EdgeInsets.only(top: 16.0, bottom: 140.0),
+          padding: listPadding,
           itemCount: items.length,
-          itemBuilder: (context, index) {
-            final item = items[index];
-            if (item is String) {
-              return Padding(
-                padding: const EdgeInsets.only(top: 20.0, bottom: 8.0),
-                child: Text(
-                  item,
-                  textAlign: TextAlign.center,
-                  style: _readingTextStyle(
-                    widget.fontKey,
-                    color: widget.headingColor,
-                    fontSize: 15.0 * widget.fontSizeScale,
-                    fontWeight: FontWeight.w700,
-                    fontStyle: FontStyle.italic,
-                  ),
-                ),
-              );
-            }
-            final verse = item as _BibleVerse;
-            final highlightColor = widget.highlightColorFor?.call(verse.number);
-            // A highlighted verse keeps its own dark text regardless of the
-            // active reading theme, since the marker colors are pastel and
-            // assume dark-on-light text (matching how a real highlighter
-            // pen reads).
-            final verseTextColor = highlightColor != null
-                ? const Color(0xFF1A1A1A)
-                : widget.textColor;
-            final numberTextColor = highlightColor != null
-                ? const Color(0xFF1A1A1A)
-                : widget.numberColor;
-            return InkWell(
-              splashColor: Colors.transparent,
-              focusColor: Colors.transparent,
-              hoverColor: Colors.transparent,
-              highlightColor: Colors.transparent,
-              onTap: () => widget.onVerseTap
-                  ?.call(verse, widget.reference, widget.chapterId ?? ''),
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 12.0),
-                child: Container(
-                  width: double.infinity,
-                  padding: highlightColor != null
-                      ? const EdgeInsets.symmetric(
-                          horizontal: 4.0, vertical: 2.0)
-                      : EdgeInsets.zero,
-                  decoration: highlightColor != null
-                      ? BoxDecoration(
-                          color: highlightColor,
-                          borderRadius: BorderRadius.circular(4.0),
-                        )
-                      : null,
-                  child: RichText(
-                    text: TextSpan(
-                      children: [
-                        TextSpan(
-                          text: '${verse.number}  ',
-                          style: GoogleFonts.inter(
-                            color: numberTextColor,
-                            fontSize: 13.0 * widget.fontSizeScale,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        TextSpan(
-                          text: verse.text,
-                          style: _readingTextStyle(
-                            widget.fontKey,
-                            color: verseTextColor,
-                            fontSize: 17.0 * widget.fontSizeScale,
-                            height: widget.lineHeight,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
+          itemBuilder: (context, index) => _buildItem(items[index], null),
         );
       },
+    );
+  }
+
+  Widget _buildItem(Object item, String? focusVerse) {
+    if (item is String) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 20.0, bottom: 8.0),
+        child: Text(
+          item,
+          textAlign: TextAlign.center,
+          style: _readingTextStyle(
+            widget.fontKey,
+            color: widget.headingColor,
+            fontSize: 15.0 * widget.fontSizeScale,
+            fontWeight: FontWeight.w700,
+            fontStyle: FontStyle.italic,
+          ),
+        ),
+      );
+    }
+    final verse = item as _BibleVerse;
+    final highlightColor = widget.highlightColorFor?.call(verse.number);
+    final isFocused = focusVerse != null && verse.number == focusVerse;
+    // A highlighted verse keeps its own dark text regardless of the
+    // active reading theme, since the marker colors are pastel and
+    // assume dark-on-light text (matching how a real highlighter
+    // pen reads).
+    final verseTextColor =
+        highlightColor != null ? const Color(0xFF1A1A1A) : widget.textColor;
+    final numberTextColor =
+        highlightColor != null ? const Color(0xFF1A1A1A) : widget.numberColor;
+    final decorated = highlightColor != null || isFocused;
+    return InkWell(
+      key: isFocused ? _focusVerseKey : null,
+      splashColor: Colors.transparent,
+      focusColor: Colors.transparent,
+      hoverColor: Colors.transparent,
+      highlightColor: Colors.transparent,
+      onTap: () =>
+          widget.onVerseTap?.call(verse, widget.reference, widget.chapterId ?? ''),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 12.0),
+        child: Container(
+          width: double.infinity,
+          padding: isFocused
+              ? const EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0)
+              : highlightColor != null
+                  ? const EdgeInsets.symmetric(horizontal: 4.0, vertical: 2.0)
+                  : EdgeInsets.zero,
+          decoration: decorated
+              ? BoxDecoration(
+                  // The verse opened from Saved/Recent/search gets a soft
+                  // gold wash and outline; its own highlight color (if any)
+                  // still shows through.
+                  color: highlightColor ??
+                      _kFocusVerseColor.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(isFocused ? 8.0 : 4.0),
+                  border: isFocused
+                      ? Border.all(color: _kFocusVerseColor, width: 1.5)
+                      : null,
+                )
+              : null,
+          child: RichText(
+            text: TextSpan(
+              children: [
+                TextSpan(
+                  text: '${verse.number}  ',
+                  style: GoogleFonts.inter(
+                    color: numberTextColor,
+                    fontSize: 13.0 * widget.fontSizeScale,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                TextSpan(
+                  text: verse.text,
+                  style: _readingTextStyle(
+                    widget.fontKey,
+                    color: verseTextColor,
+                    fontSize: 17.0 * widget.fontSizeScale,
+                    height: widget.lineHeight,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -401,12 +456,15 @@ class ChapterDataWidget extends StatefulWidget {
     required this.bibleid,
     required this.chapterid,
     this.version,
+    this.verse,
   }) : title = title ?? 'Books';
 
   final String title;
   final String? bibleid;
   final String? chapterid;
   final String? version;
+  // Optional verse number to scroll to and mark in [chapterid].
+  final String? verse;
 
   static String routeName = 'ChapterData';
   static String routePath = '/Chapter';
@@ -1326,6 +1384,7 @@ class _ChapterDataWidgetState extends State<ChapterDataWidget> with RouteAware {
                                   widget.chapterid ?? '',
                                   verseNumber,
                                 ),
+                                focusVerseNumber: widget.verse,
                               )
                             : PageView.builder(
                                 controller: pageController,
@@ -1371,6 +1430,11 @@ class _ChapterDataWidgetState extends State<ChapterDataWidget> with RouteAware {
                                     onVerseTap: _showVerseActions,
                                     highlightColorFor: (verseNumber) =>
                                         _highlightColorFor(id, verseNumber),
+                                    // Only the chapter that was opened marks
+                                    // the requested verse, not its neighbors.
+                                    focusVerseNumber: id == widget.chapterid
+                                        ? widget.verse
+                                        : null,
                                   );
                                 },
                               ),

@@ -95,6 +95,11 @@ class _VerseSearchWidgetState extends State<VerseSearchWidget> {
     // "John 12:25" -> "John 12".
     final chapterTitle =
         reference.contains(':') ? reference.split(':').first : reference;
+    // "John 12:25" -> "25" (and "John 3:16-17" -> "16") so the reader can
+    // scroll to and mark the verse.
+    final verseNumber = reference.contains(':')
+        ? RegExp(r'\d+').stringMatch(reference.split(':').last)
+        : null;
 
     HapticFeedback.lightImpact();
     Navigator.of(context).pop();
@@ -105,6 +110,7 @@ class _VerseSearchWidgetState extends State<VerseSearchWidget> {
         'bibleid': serializeParam(widget.bibleId, ParamType.String),
         'chapterid': serializeParam(chapterId, ParamType.String),
         'version': serializeParam(widget.version, ParamType.String),
+        'verse': serializeParam(verseNumber, ParamType.String),
       }.withoutNulls,
     );
   }

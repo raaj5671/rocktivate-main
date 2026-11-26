@@ -180,6 +180,9 @@ class _RecentVersesWidgetState extends State<RecentVersesWidget> {
         'bibleid': serializeParam(verse.bibleId, ParamType.String),
         'chapterid': serializeParam(verse.chapterId, ParamType.String),
         'version': serializeParam(verse.version, ParamType.String),
+        'verse': serializeParam(
+            verse.verseNumber.isEmpty ? null : verse.verseNumber,
+            ParamType.String),
       }.withoutNulls,
     );
   }
