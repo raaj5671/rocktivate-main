@@ -7,16 +7,17 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 /// Full verse-text search within the current Bible version, backed by the
-/// Bible API's `/search` endpoint. Presented as content inside the chapter
-/// reading screen's floating bottom sheet (see `_FloatingSheet` in
-/// chapter_data_widget.dart) rather than owning its own Scaffold/AppBar, so
-/// it matches the rest of the Bible feature's sheet UI.
+/// Bible API's `/search` endpoint. Presented as content inside a floating
+/// bottom sheet (see `_FloatingSheet` in chapter_data_widget.dart, and the
+/// Discovery topic cards on the Home screen) rather than owning its own
+/// Scaffold/AppBar, so it matches the rest of the Bible feature's sheet UI.
 class VerseSearchWidget extends StatefulWidget {
   const VerseSearchWidget({
     super.key,
     required this.bibleId,
     this.version,
     this.onAskAi,
+    this.initialQuery,
   });
 
   final String? bibleId;
@@ -24,6 +25,9 @@ class VerseSearchWidget extends StatefulWidget {
   // Lets the parent (which owns the AI response sheet) handle "Ask AI"
   // instead of this widget knowing about that presentation itself.
   final void Function(String query)? onAskAi;
+  // Pre-fills the search field and runs the search immediately, e.g. when
+  // opened from a Discovery topic card on the Home screen.
+  final String? initialQuery;
 
   @override
   State<VerseSearchWidget> createState() => _VerseSearchWidgetState();
@@ -41,6 +45,12 @@ class _VerseSearchWidgetState extends State<VerseSearchWidget> {
     super.initState();
     // Rebuilds as the reader types so the "Ask AI" row can show/hide live.
     _searchController.addListener(() => setState(() {}));
+    final initialQuery = widget.initialQuery;
+    if (initialQuery != null && initialQuery.isNotEmpty) {
+      _searchController.text = initialQuery;
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _runSearch(initialQuery));
+    }
   }
 
   @override

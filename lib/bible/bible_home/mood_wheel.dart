@@ -8,23 +8,6 @@ import '/flutter_flow/flutter_flow_theme.dart';
 const _kWheelGlow = Color(0xFFB87A3D);
 const _kWheelGold = Color(0xFFD4AF37);
 
-// Placeholder copy until the AI reflection backend exists. Keyed by mood so
-// the preview line and duration estimate update as the selection changes.
-const _kDefaultPreviewCopy = {
-  'Bless': 'A short blessing to carry with you today',
-  'Grateful': "A short word of encouragement for when you're feeling grateful",
-  'Peaceful': 'A calming reflection to steady your heart',
-  'Hopeful': 'An uplifting word for when hope feels distant',
-  'Joyful': 'A joyful reflection to celebrate this moment',
-};
-const _kDefaultDuration = {
-  'Bless': '~25 sec',
-  'Grateful': '~30 sec',
-  'Peaceful': '~35 sec',
-  'Hopeful': '~30 sec',
-  'Joyful': '~25 sec',
-};
-
 class MoodWheel extends StatefulWidget {
   const MoodWheel({
     super.key,
@@ -33,8 +16,6 @@ class MoodWheel extends StatefulWidget {
     this.onMoodChanged,
     this.onPlayPressed,
     this.diameter = 260.0,
-    this.previewCopy = _kDefaultPreviewCopy,
-    this.duration = _kDefaultDuration,
   });
 
   final List<String> moods;
@@ -42,8 +23,6 @@ class MoodWheel extends StatefulWidget {
   final ValueChanged<String>? onMoodChanged;
   final VoidCallback? onPlayPressed;
   final double diameter;
-  final Map<String, String> previewCopy;
-  final Map<String, String> duration;
 
   @override
   State<MoodWheel> createState() => _MoodWheelState();
@@ -102,10 +81,6 @@ class _MoodWheelState extends State<MoodWheel>
     final areaSize = widget.diameter + 120.0;
     final ringRadius = widget.diameter / 2;
     final selectedAngle = _sectorAngle * _selectedIndex;
-    final currentMood = widget.moods[_selectedIndex];
-    final previewLine = widget.previewCopy[currentMood] ??
-        "A short reflection for how you're feeling";
-    final durationLabel = widget.duration[currentMood] ?? '~30 sec';
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -181,38 +156,6 @@ class _MoodWheelState extends State<MoodWheel>
                   ],
                 );
               },
-            ),
-          ),
-        ),
-        const SizedBox(height: 18.0),
-        SizedBox(
-          width: widget.diameter + 40.0,
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            child: Text(
-              previewLine,
-              key: ValueKey(currentMood),
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: GoogleFonts.inter(
-                fontSize: 15.0,
-                height: 1.35,
-                color: theme.secondaryText,
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 6.0),
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 200),
-          child: Text(
-            durationLabel,
-            key: ValueKey('$currentMood-duration'),
-            style: GoogleFonts.inter(
-              fontSize: 13.0,
-              fontWeight: FontWeight.w500,
-              color: theme.secondaryText.withValues(alpha: 0.8),
             ),
           ),
         ),

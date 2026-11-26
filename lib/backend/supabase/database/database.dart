@@ -27,3 +27,4 @@ export 'tables/comments.dart';
 export 'tables/likes.dart';
 export 'tables/needs.dart';
 export 'tables/people.dart';
+export 'tables/verse_highlights.dart';

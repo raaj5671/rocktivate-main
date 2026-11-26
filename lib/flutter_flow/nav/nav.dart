@@ -15,6 +15,7 @@ import '/flutter_flow/place.dart';
 import '/flutter_flow/flutter_flow_util.dart';
 import 'serialization_util.dart';
 
+import '/bible/bible_shell/bible_shell_widget.dart';
 import '/index.dart';
 
 export 'package:go_router/go_router.dart';
@@ -365,9 +366,24 @@ GoRouter createRouter(AppStateNotifier appStateNotifier) => GoRouter(
           builder: (context, params) => const BiblesWidget(),
         ),
         FFRoute(
+          name: BibleHomeWidget.routeName,
+          path: BibleHomeWidget.routePath,
+          builder: (context, params) => const BibleShellWidget(),
+        ),
+        FFRoute(
+          name: DiscoveryWidget.routeName,
+          path: DiscoveryWidget.routePath,
+          builder: (context, params) => const DiscoveryWidget(),
+        ),
+        FFRoute(
           name: SavedVersesWidget.routeName,
           path: SavedVersesWidget.routePath,
           builder: (context, params) => const SavedVersesWidget(),
+        ),
+        FFRoute(
+          name: RecentVersesWidget.routeName,
+          path: RecentVersesWidget.routePath,
+          builder: (context, params) => const RecentVersesWidget(),
         ),
         FFRoute(
           name: BooksWidget.routeName,

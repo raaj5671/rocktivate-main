@@ -207,6 +207,14 @@ class _MyAppState extends State<MyApp> {
   }
 }
 
+/// Selected-tab color for every bottom bar in the app (main, Bible section,
+/// chapter reader): the same gold accent as the mood picker and verse
+/// numbers, lighter in dark mode for contrast.
+Color navBarHighlightColor(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFFD4AF37)
+        : const Color(0xFFB8823A);
+
 class NavBarPage extends StatefulWidget {
   const NavBarPage({
     super.key,
@@ -366,7 +374,7 @@ class _NavBarPageState extends State<NavBarPage> {
                     _currentPage = null;
                     _currentPageName = tabs.keys.toList()[i];
                   }),
-                  selectedIconColor: FlutterFlowTheme.of(context).secondary,
+                  selectedIconColor: navBarHighlightColor(context),
                   unselectedIconColor:
                       FlutterFlowTheme.of(context).secondaryText,
                   tabs: const [
@@ -426,7 +434,7 @@ class _NavBarPageState extends State<NavBarPage> {
                   _currentPageName = tabs.keys.toList()[i];
                 }),
                 backgroundColor: FlutterFlowTheme.of(context).primaryBackground,
-                selectedItemColor: FlutterFlowTheme.of(context).secondary,
+                selectedItemColor: navBarHighlightColor(context),
                 unselectedItemColor: FlutterFlowTheme.of(context).secondaryText,
                 showSelectedLabels: false,
                 showUnselectedLabels: false,

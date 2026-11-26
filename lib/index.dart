@@ -34,8 +34,12 @@ export '/accomodation_details/accomodation_details_widget.dart'
 export '/home/home_widget.dart' show HomeWidget;
 export '/chat/chat/chat_widget.dart' show ChatWidget;
 export '/bible/bibles/bibles_widget.dart' show BiblesWidget;
+export '/bible/bible_home/bible_home_widget.dart' show BibleHomeWidget;
+export '/bible/discovery/discovery_widget.dart' show DiscoveryWidget;
 export '/bible/books/books_widget.dart' show BooksWidget;
 export '/bible/chapters/chapters_widget.dart' show ChaptersWidget;
 export '/bible/chapter_data/chapter_data_widget.dart' show ChapterDataWidget;
 export '/bible/saved_verses/saved_verses_widget.dart' show SavedVersesWidget;
+export '/bible/recent_verses/recent_verses_widget.dart'
+    show RecentVersesWidget;
 export '/search/search_widget.dart' show SearchWidget;

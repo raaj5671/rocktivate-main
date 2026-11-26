@@ -1,5 +1,8 @@
 import '/backend/api_requests/api_calls.dart';
+import '/backend/supabase/supabase.dart';
+import '/auth/supabase_auth/auth_util.dart';
 import '/bible/ai_chat/ai_chat_widget.dart';
+import '/bible/bible_shell/bible_shell_widget.dart';
 import '/bible/verse_compare/verse_compare_widget.dart';
 import '/bible/verse_search/verse_search_widget.dart';
 import '/flutter_flow/flutter_flow_theme.dart';
@@ -22,7 +25,6 @@ export 'chapter_data_model.dart';
 
 const _kContinueReadingPrefsKey = 'bible_continue_reading';
 const _kReadingPrefsKey = 'bible_reading_prefs';
-const _kVerseHighlightsPrefsKey = 'bible_verse_highlights';
 const _kVerseFavoritesPrefsKey = 'bible_verse_favorites_v2';
 
 // Highlighter palette offered in the verse-action sheet, closest in intent
@@ -443,12 +445,15 @@ class _ChapterDataWidgetState extends State<ChapterDataWidget> with RouteAware {
 
   // Verse highlighting + favorites, keyed by "<chapterId>:<verseNumber>"
   // (e.g. "JHN.3:16") so marks survive across app restarts and don't clash
-  // between chapters.
-  Map<String, int> _verseHighlights = {};
-  // Keyed by "<chapterId>:<verseNumber>". Stores enough to render the Home
-  // screen's Saved Verses list without re-fetching (bibleId/version so a
+  // between chapters. Both store enough to render the Home screen's Saved
+  // Verses / Recent Verses lists without re-fetching (bibleId/version so a
   // "Go to verse" action can jump back to the right translation, plus the
   // verse text itself so the list has something to show immediately).
+  //
+  // Highlights are synced to the "VerseHighlights" Supabase table (keyed by
+  // user + verse) so the highlighted-at timestamp survives reinstalls and
+  // syncs across devices for Recent Verses; favorites stay device-local.
+  Map<String, Map<String, dynamic>> _verseHighlights = {};
   Map<String, Map<String, dynamic>> _verseFavorites = {};
 
   // The app-wide Home/Search/Feed/Messages/Profile tab bar, rendered here
@@ -457,14 +462,6 @@ class _ChapterDataWidgetState extends State<ChapterDataWidget> with RouteAware {
   // default — only appears once the reader has scrolled to the very end of
   // the chapter's verses.
   bool _tabBarVisible = false;
-
-  static const _kTabBarNames = [
-    'Home',
-    'Search',
-    'PublicFeed',
-    'MyMessages',
-    'Profile',
-  ];
 
   bool _handleTabBarScrollNotification(ScrollNotification notification) {
     final metrics = notification.metrics;
@@ -477,9 +474,23 @@ class _ChapterDataWidgetState extends State<ChapterDataWidget> with RouteAware {
     return false;
   }
 
-  void _selectAppTab(int index) {
-    NavBarPage.requestedTab.value = _kTabBarNames[index];
-    Navigator.of(context).popUntil((route) => route.isFirst);
+  // Mirrors the Bible section's bar: Exit leaves to the main Home screen,
+  // the rest pop back to the Bible section on the matching tab (Home being
+  // the Bible home page).
+  void _selectBibleTab(int index) {
+    switch (index) {
+      case 0:
+        NavBarPage.requestedTab.value = 'Home';
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      case 1:
+        BibleShellWidget.returnToTab(context, BibleShellWidget.homeTab);
+      case 2:
+        BibleShellWidget.returnToTab(context, BibleShellWidget.prayersTab);
+      case 3:
+        BibleShellWidget.returnToTab(context, BibleShellWidget.askAiTab);
+      case 4:
+        BibleShellWidget.returnToTab(context, BibleShellWidget.discoveryTab);
+    }
   }
 
   bool get _canGoPrev => _currentPageIndex > 0;
@@ -521,36 +532,51 @@ class _ChapterDataWidgetState extends State<ChapterDataWidget> with RouteAware {
 
   Future<void> _loadVerseMarks() async {
     final prefs = await SharedPreferences.getInstance();
-    final highlightsRaw = prefs.getString(_kVerseHighlightsPrefsKey);
     final favoritesRaw = prefs.getString(_kVerseFavoritesPrefsKey);
-    if (highlightsRaw == null && favoritesRaw == null) return;
-    try {
-      if (!mounted) return;
-      setState(() {
-        if (highlightsRaw != null) {
-          final decoded = jsonDecode(highlightsRaw) as Map<String, dynamic>;
-          _verseHighlights = decoded.map(
-            (key, value) => MapEntry(key, (value as num).toInt()),
-          );
+    if (favoritesRaw != null) {
+      try {
+        final decoded = jsonDecode(favoritesRaw) as Map<String, dynamic>;
+        if (mounted) {
+          setState(() {
+            _verseFavorites = decoded.map(
+              (key, value) => MapEntry(key, value as Map<String, dynamic>),
+            );
+          });
         }
-        if (favoritesRaw != null) {
-          final decoded = jsonDecode(favoritesRaw) as Map<String, dynamic>;
-          _verseFavorites = decoded.map(
-            (key, value) => MapEntry(key, value as Map<String, dynamic>),
-          );
-        }
-      });
-    } catch (_) {
-      // Ignore a corrupted entry and keep defaults.
+      } catch (_) {
+        // Ignore a corrupted entry and keep defaults.
+      }
     }
+    await _loadVerseHighlights();
   }
 
-  Future<void> _saveVerseHighlights() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _kVerseHighlightsPrefsKey,
-      jsonEncode(_verseHighlights),
-    );
+  Future<void> _loadVerseHighlights() async {
+    if (currentUserUid.isEmpty) return;
+    try {
+      final rows = await VerseHighlightsTable().queryRows(
+        queryFn: (q) => q.eq('user_id', currentUserUid),
+      );
+      if (!mounted) return;
+      setState(() {
+        _verseHighlights = {
+          for (final row in rows)
+            row.verseKey: {
+              'color': row.color,
+              'bibleId': row.bibleId,
+              'version': row.version,
+              'chapterId': row.chapterId,
+              'verseNumber': row.verseNumber,
+              'reference': row.reference,
+              'text': row.verseText,
+              'highlightedAt': row.highlightedAt.millisecondsSinceEpoch,
+            },
+        };
+      });
+    } catch (e) {
+      // Offline or the "VerseHighlights" table isn't set up yet; keep
+      // whatever highlight state is already in memory.
+      debugPrint('[VerseHighlights] load failed: $e');
+    }
   }
 
   Future<void> _saveVerseFavorites() async {
@@ -562,24 +588,72 @@ class _ChapterDataWidgetState extends State<ChapterDataWidget> with RouteAware {
   }
 
   Color? _highlightColorFor(String chapterId, String verseNumber) {
-    final value = _verseHighlights['$chapterId:$verseNumber'];
-    return value == null ? null : Color(value);
+    final value =
+        _verseHighlights['$chapterId:$verseNumber']?['color'] as num?;
+    return value == null ? null : Color(value.toInt());
   }
 
-  void _setHighlight(String verseKey, Color? color) {
+  Future<void> _setHighlight(String verseKey, Color? color, _BibleVerse verse,
+      String reference, String chapterId) async {
+    final current = _verseHighlights[verseKey]?['color'] as num?;
+    // Tapping the already-active color again clears the highlight,
+    // matching how a real highlighter toggles off on a second tap.
+    final clearing = color == null || current == color.value;
+
+    // Optimistic local update so the swatch/underline responds instantly;
+    // the Supabase round trip happens after.
     setState(() {
-      final current = _verseHighlights[verseKey];
-      // Tapping the already-active color again clears the highlight,
-      // matching how a real highlighter toggles off on a second tap.
-      if (color != null && current == color.value) {
-        _verseHighlights.remove(verseKey);
-      } else if (color == null) {
+      if (clearing) {
         _verseHighlights.remove(verseKey);
       } else {
-        _verseHighlights[verseKey] = color.value;
+        _verseHighlights[verseKey] = {
+          'color': color.value,
+          'bibleId': widget.bibleid,
+          'version': widget.version,
+          'chapterId': chapterId,
+          'verseNumber': verse.number,
+          'reference': reference,
+          'text': verse.text,
+          'highlightedAt': DateTime.now().millisecondsSinceEpoch,
+        };
       }
     });
-    _saveVerseHighlights();
+
+    if (currentUserUid.isEmpty) return;
+    try {
+      if (clearing) {
+        await VerseHighlightsTable().delete(
+          matchingRows: (q) =>
+              q.eq('user_id', currentUserUid).eq('verse_key', verseKey),
+        );
+      } else {
+        await VerseHighlightsTable().upsert(
+          {
+            'user_id': currentUserUid,
+            'verse_key': verseKey,
+            'bible_id': widget.bibleid,
+            'version': widget.version,
+            'chapter_id': chapterId,
+            'verse_number': verse.number,
+            'reference': reference,
+            'verse_text': verse.text,
+            'color': color.value,
+            // .toUtc() matters here: DateTime.now().toIso8601String() on a
+            // local (non-UTC) DateTime omits the offset entirely, so
+            // Postgres/PostgREST would interpret the naive wall-clock
+            // string as UTC — silently shifting every highlight's stored
+            // time by the device's UTC offset and breaking Recent Verses'
+            // Today/Yesterday buckets for anyone not in UTC+0.
+            'highlighted_at': DateTime.now().toUtc().toIso8601String(),
+          },
+          onConflict: 'user_id,verse_key',
+        );
+      }
+    } catch (e) {
+      // Offline or the "VerseHighlights" table isn't set up yet; the local
+      // mark above still reflects the tap for this session.
+      debugPrint('[VerseHighlights] save failed: $e');
+    }
   }
 
   bool _isFavorite(String verseKey) => _verseFavorites.containsKey(verseKey);
@@ -765,7 +839,8 @@ class _ChapterDataWidgetState extends State<ChapterDataWidget> with RouteAware {
             final secondaryTextColor = isDark
                 ? const Color(0xFF9A9AA2)
                 : FlutterFlowTheme.of(sheetContext).secondaryText;
-            final currentHighlight = _verseHighlights[verseKey];
+            final currentHighlight =
+                _verseHighlights[verseKey]?['color'] as num?;
             final isFavorite = _isFavorite(verseKey);
             final shareButtonKey = GlobalKey();
 
@@ -795,7 +870,8 @@ class _ChapterDataWidgetState extends State<ChapterDataWidget> with RouteAware {
                             color: null,
                             isSelected: currentHighlight == null,
                             onTap: () {
-                              _setHighlight(verseKey, null);
+                              _setHighlight(
+                                  verseKey, null, verse, reference, chapterId);
                               setSheetState(() {});
                             },
                           ),
@@ -805,7 +881,8 @@ class _ChapterDataWidgetState extends State<ChapterDataWidget> with RouteAware {
                               color: color,
                               isSelected: currentHighlight == color.value,
                               onTap: () {
-                                _setHighlight(verseKey, color);
+                                _setHighlight(verseKey, color, verse,
+                                    reference, chapterId);
                                 setSheetState(() {});
                               },
                             ),
@@ -1373,36 +1450,54 @@ class _ChapterDataWidgetState extends State<ChapterDataWidget> with RouteAware {
                               ? const SizedBox(width: double.infinity)
                               : Padding(
                                   padding: const EdgeInsets.only(top: 12.0),
-                                  child: GlassTabBar.bottom(
-                                    selectedIndex: 0,
-                                    onTabSelected: _selectAppTab,
-                                    tabs: const [
-                                      GlassTab(
-                                        icon: FaIcon(FontAwesomeIcons.home,
-                                            size: 24.0),
-                                        semanticLabel: 'Home',
-                                      ),
-                                      GlassTab(
-                                        icon: FaIcon(FontAwesomeIcons.search,
-                                            size: 24.0),
-                                        semanticLabel: 'Search',
-                                      ),
-                                      GlassTab(
-                                        icon: FaIcon(FontAwesomeIcons.stream,
-                                            size: 24.0),
-                                        semanticLabel: 'Feed',
-                                      ),
-                                      GlassTab(
-                                        icon: FaIcon(FontAwesomeIcons.comment,
-                                            size: 24.0),
-                                        semanticLabel: 'Messages',
-                                      ),
-                                      GlassTab(
-                                        icon: Icon(Icons.person_rounded,
-                                            size: 28.0),
-                                        semanticLabel: 'Profile',
-                                      ),
-                                    ],
+                                  child: Material(
+                                    // GlassTab labels need a Material
+                                    // ancestor for their text styling.
+                                    type: MaterialType.transparency,
+                                    child: GlassTabBar.bottom(
+                                      // Home, since the reader sits inside
+                                      // the Bible section.
+                                      selectedIndex: 1,
+                                      onTabSelected: _selectBibleTab,
+                                      selectedIconColor:
+                                          navBarHighlightColor(context),
+                                      unselectedIconColor:
+                                          FlutterFlowTheme.of(context)
+                                              .secondaryText,
+                                      tabs: const [
+                                        GlassTab(
+                                          icon: Icon(Icons.exit_to_app_rounded,
+                                              size: 26.0),
+                                          label: 'Exit',
+                                          semanticLabel: 'Exit to Home',
+                                        ),
+                                        GlassTab(
+                                          icon: FaIcon(FontAwesomeIcons.house,
+                                              size: 22.0),
+                                          label: 'Home',
+                                          semanticLabel: 'Bible home',
+                                        ),
+                                        GlassTab(
+                                          icon: FaIcon(
+                                              FontAwesomeIcons.handsPraying,
+                                              size: 22.0),
+                                          label: 'Prayers',
+                                          semanticLabel: 'Prayers',
+                                        ),
+                                        GlassTab(
+                                          icon: Icon(Icons.auto_awesome_rounded,
+                                              size: 24.0),
+                                          label: 'Ask AI',
+                                          semanticLabel: 'Ask AI',
+                                        ),
+                                        GlassTab(
+                                          icon: Icon(Icons.explore_rounded,
+                                              size: 24.0),
+                                          label: 'Discovery',
+                                          semanticLabel: 'Discovery',
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                         ),

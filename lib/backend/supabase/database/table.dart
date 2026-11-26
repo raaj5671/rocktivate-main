@@ -34,6 +34,15 @@ abstract class SupabaseTable<T extends SupabaseDataRow> {
       .single()
       .then(createRow);
 
+  Future<T> upsert(Map<String, dynamic> data, {String? onConflict}) =>
+      SupaFlow.client
+          .from(tableName)
+          .upsert(data, onConflict: onConflict)
+          .select()
+          .limit(1)
+          .single()
+          .then(createRow);
+
   Future<List<T>> update({
     required Map<String, dynamic> data,
     required PostgrestTransformBuilder Function(PostgrestFilterBuilder)
