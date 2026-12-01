@@ -15,6 +15,7 @@ class MoodWheel extends StatefulWidget {
     this.initialIndex = 0,
     this.onMoodChanged,
     this.onPlayPressed,
+    this.isPlaying,
     this.diameter = 260.0,
   });
 
@@ -22,6 +23,9 @@ class MoodWheel extends StatefulWidget {
   final int initialIndex;
   final ValueChanged<String>? onMoodChanged;
   final VoidCallback? onPlayPressed;
+  // When non-null the parent controls the playing state (e.g. so the wheel
+  // stops pulsing when audio finishes); otherwise the wheel toggles itself.
+  final bool? isPlaying;
   final double diameter;
 
   @override
@@ -31,13 +35,38 @@ class MoodWheel extends StatefulWidget {
 class _MoodWheelState extends State<MoodWheel>
     with SingleTickerProviderStateMixin {
   late int _selectedIndex = widget.initialIndex;
-  bool _isPlaying = false;
+  late bool _isPlaying = widget.isPlaying ?? false;
   late final AnimationController _pulseController = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1400),
   );
 
   double get _sectorAngle => (2 * math.pi) / widget.moods.length;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isPlaying) _pulseController.repeat(reverse: true);
+  }
+
+  @override
+  void didUpdateWidget(MoodWheel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final controlled = widget.isPlaying;
+    if (controlled != null && controlled != _isPlaying) {
+      _setPlaying(controlled);
+    }
+  }
+
+  void _setPlaying(bool playing) {
+    setState(() => _isPlaying = playing);
+    if (playing) {
+      _pulseController.repeat(reverse: true);
+    } else {
+      _pulseController.stop();
+      _pulseController.value = 0.0;
+    }
+  }
 
   @override
   void dispose() {
@@ -64,13 +93,9 @@ class _MoodWheelState extends State<MoodWheel>
   }
 
   void _togglePlay() {
-    setState(() => _isPlaying = !_isPlaying);
-    if (_isPlaying) {
-      _pulseController.repeat(reverse: true);
-    } else {
-      _pulseController.stop();
-      _pulseController.value = 0.0;
-    }
+    // In controlled mode the parent flips isPlaying and we sync in
+    // didUpdateWidget; otherwise toggle locally.
+    if (widget.isPlaying == null) _setPlaying(!_isPlaying);
     widget.onPlayPressed?.call();
   }
 

@@ -34,12 +34,12 @@ class _SplashWidgetState extends State<SplashWidget> {
   }
 
   Future<void> _loadVerseAndProceed() async {
-    final minDisplay = Future<void>.delayed(const Duration(seconds: 12));
+    final minDisplay = Future<void>.delayed(const Duration(seconds: 5));
     try {
       final response = await http
           .get(Uri.parse(
               'https://beta.ourmanna.com/api/v1/get?format=json&order=random'))
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 3));
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
         final details = (data['verse'] as Map<String, dynamic>)['details']

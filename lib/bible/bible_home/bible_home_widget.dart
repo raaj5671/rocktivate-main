@@ -5,10 +5,18 @@ import '/flutter_flow/flutter_flow_theme.dart';
 import '/flutter_flow/flutter_flow_util.dart';
 import '/index.dart';
 import '/main.dart';
+import 'dart:convert' show base64Decode;
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:just_audio/just_audio.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'verse_of_day_card.dart';
+import 'mood_messages.dart';
 import 'mood_wheel.dart';
 import 'bible_home_model.dart';
 export 'bible_home_model.dart';
@@ -36,6 +44,12 @@ class _BibleHomeWidgetState extends State<BibleHomeWidget> with RouteAware {
   int _savedVersesCount = 0;
   int _recentVersesCount = 0;
 
+  // Spoken mood message ("Jesus talks") for the mood wheel's play button,
+  // played from pre-recorded MP3s (see mood_messages.dart).
+  final AudioPlayer _moodPlayer = AudioPlayer();
+  bool _isMoodPlaying = false;
+  bool _audioSessionReady = false;
+
   @override
   void initState() {
     super.initState();
@@ -48,6 +62,79 @@ class _BibleHomeWidgetState extends State<BibleHomeWidget> with RouteAware {
     _model.textFieldAIQuestionFocusNode ??= FocusNode();
     _loadSavedVersesCount();
     _loadRecentVersesCount();
+
+    // Flip the wheel back to "stopped" when a message finishes on its own.
+    _moodPlayer.playerStateStream.listen((state) {
+      if (state.processingState == ProcessingState.completed && mounted) {
+        setState(() => _isMoodPlaying = false);
+      }
+    });
+  }
+
+  Future<void> _ensureAudioSession() async {
+    if (_audioSessionReady) return;
+    _audioSessionReady = true;
+    try {
+      final session = await AudioSession.instance;
+      // Spoken content: plays even with the ringer on silent and briefly
+      // ducks music or podcasts that are playing.
+      await session.configure(const AudioSessionConfiguration.speech());
+    } catch (_) {
+      // Fall back to the platform default session.
+    }
+  }
+
+  Future<void> _toggleMoodMessage() async {
+    if (_isMoodPlaying) {
+      await _stopMoodMessage();
+      return;
+    }
+    final message = kMoodMessages[_model.selectedMood];
+    if (message == null) return;
+    HapticFeedback.lightImpact();
+    setState(() => _isMoodPlaying = true);
+    try {
+      await _ensureAudioSession();
+      final liveFile = await _fetchLiveMoodAudio(_model.selectedMood);
+      if (!mounted || !_isMoodPlaying) return;
+      if (liveFile != null) {
+        await _moodPlayer.setFilePath(liveFile.path);
+      } else {
+        // Offline or the function failed: play the bundled clip instead.
+        await _moodPlayer.setAsset(message.audioAsset);
+      }
+      if (!mounted || !_isMoodPlaying) return;
+      // play() completes when playback stops, so don't await it.
+      _moodPlayer.play();
+    } catch (_) {
+      if (mounted) setState(() => _isMoodPlaying = false);
+    }
+  }
+
+  /// Asks the `mood-voice` Edge Function for a fresh message or verse for
+  /// [mood], spoken in Bill's voice. Returns the saved MP3, or null on any
+  /// failure so the caller can fall back to the bundled clip.
+  Future<File?> _fetchLiveMoodAudio(String mood) async {
+    try {
+      final response = await SupaFlow.client.functions
+          .invoke('mood-voice', body: {'mood': mood})
+          .timeout(const Duration(seconds: 25));
+      final data = response.data;
+      if (data is! Map || data['audio'] is! String) return null;
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/mood_voice_live.mp3');
+      await file.writeAsBytes(base64Decode(data['audio'] as String),
+          flush: true);
+      return file;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _stopMoodMessage() async {
+    if (!_isMoodPlaying) return;
+    if (mounted) setState(() => _isMoodPlaying = false);
+    await _moodPlayer.stop();
   }
 
   Future<void> _loadSavedVersesCount() async {
@@ -84,6 +171,7 @@ class _BibleHomeWidgetState extends State<BibleHomeWidget> with RouteAware {
   @override
   void dispose() {
     routeObserver.unsubscribe(this);
+    _moodPlayer.dispose();
 
     _model.dispose();
 
@@ -132,6 +220,7 @@ class _BibleHomeWidgetState extends State<BibleHomeWidget> with RouteAware {
   @override
   void didPushNext() {
     _model.isRouteVisible = false;
+    _stopMoodMessage();
   }
 
   // Shared layout for the "Saved Verses" / "Recent Verses" teaser rows —
@@ -385,8 +474,13 @@ class _BibleHomeWidgetState extends State<BibleHomeWidget> with RouteAware {
                         .indexOf(_model.selectedMood)
                         .clamp(0, _kMoodWheelOptions.length - 1),
                     diameter: 220.0,
-                    onMoodChanged: (mood) =>
-                        safeSetState(() => _model.selectedMood = mood),
+                    isPlaying: _isMoodPlaying,
+                    onPlayPressed: _toggleMoodMessage,
+                    onMoodChanged: (mood) {
+                      // A new feeling means a new message: stop the old one.
+                      _stopMoodMessage();
+                      safeSetState(() => _model.selectedMood = mood);
+                    },
                   ),
                 ),
                 Expanded(

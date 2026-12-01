@@ -65,3 +65,6 @@ coverage/
 
 # Local-only secrets — never committed
 lib/backend/api_requests/api_secrets.dart
+
+# Supabase CLI local state
+supabase/.temp/
