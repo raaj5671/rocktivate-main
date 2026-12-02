@@ -1,4 +1,5 @@
 import '/backend/api_requests/api_calls.dart';
+import '/bible/discovery/topic_verses.dart';
 import '/flutter_flow/flutter_flow_theme.dart';
 import '/flutter_flow/flutter_flow_util.dart';
 import '/index.dart';
@@ -18,6 +19,7 @@ class VerseSearchWidget extends StatefulWidget {
     this.version,
     this.onAskAi,
     this.initialQuery,
+    this.topic,
   });
 
   final String? bibleId;
@@ -28,6 +30,10 @@ class VerseSearchWidget extends StatefulWidget {
   // Pre-fills the search field and runs the search immediately, e.g. when
   // opened from a Discovery topic card on the Home screen.
   final String? initialQuery;
+  // A Discovery topic (e.g. "Anxiety"). While the field still holds it, the
+  // search lists the topic's key verses and every verse about it instead of
+  // a plain word search.
+  final String? topic;
 
   @override
   State<VerseSearchWidget> createState() => _VerseSearchWidgetState();
@@ -39,6 +45,9 @@ class _VerseSearchWidgetState extends State<VerseSearchWidget> {
   String? _error;
   List _results = [];
   bool _searched = false;
+  // Topic results: the first [_keyCount] of [_results] are key verses.
+  String? _shownTopic;
+  int _keyCount = 0;
 
   @override
   void initState() {
@@ -69,6 +78,20 @@ class _VerseSearchWidgetState extends State<VerseSearchWidget> {
       _searched = true;
     });
     try {
+      final topic = widget.topic;
+      if (topic != null &&
+          widget.bibleId != null &&
+          trimmed.toLowerCase() == topic.toLowerCase()) {
+        final verses = await fetchTopicVerses(widget.bibleId!, topic);
+        if (!mounted) return;
+        setState(() {
+          _results = [...verses.keyVerses, ...verses.allVerses];
+          _keyCount = verses.keyVerses.length;
+          _shownTopic = topic;
+          _loading = false;
+        });
+        return;
+      }
       final response = await BibleAPIGroup.searchCall.call(
         bibleID: widget.bibleId,
         query: trimmed,
@@ -77,6 +100,8 @@ class _VerseSearchWidgetState extends State<VerseSearchWidget> {
       if (!mounted) return;
       setState(() {
         _results = verses;
+        _keyCount = 0;
+        _shownTopic = null;
         _loading = false;
       });
     } catch (_) {
@@ -143,14 +168,14 @@ class _VerseSearchWidgetState extends State<VerseSearchWidget> {
             hintStyle: GoogleFonts.inter(color: secondaryTextColor),
             prefixIcon: Icon(Icons.search_rounded, color: secondaryTextColor),
             suffixIcon: IconButton(
-              icon: Icon(Icons.arrow_forward_rounded,
-                  color: secondaryTextColor),
+              icon:
+                  Icon(Icons.arrow_forward_rounded, color: secondaryTextColor),
               onPressed: () => _runSearch(_searchController.text),
             ),
             filled: true,
             fillColor: searchFieldBg,
-            contentPadding: const EdgeInsets.symmetric(
-                horizontal: 16.0, vertical: 12.0),
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(28.0),
               borderSide: BorderSide.none,
@@ -166,12 +191,11 @@ class _VerseSearchWidgetState extends State<VerseSearchWidget> {
             hoverColor: Colors.transparent,
             highlightColor: Colors.transparent,
             borderRadius: BorderRadius.circular(14.0),
-            onTap: () =>
-                widget.onAskAi!.call(_searchController.text.trim()),
+            onTap: () => widget.onAskAi!.call(_searchController.text.trim()),
             child: Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(
-                  horizontal: 14.0, vertical: 12.0),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 14.0, vertical: 12.0),
               decoration: BoxDecoration(
                 color: FlutterFlowTheme.of(context)
                     .primary
@@ -181,8 +205,7 @@ class _VerseSearchWidgetState extends State<VerseSearchWidget> {
               child: Row(
                 children: [
                   Icon(Icons.auto_awesome_rounded,
-                      size: 18.0,
-                      color: FlutterFlowTheme.of(context).primary),
+                      size: 18.0, color: FlutterFlowTheme.of(context).primary),
                   const SizedBox(width: 10.0),
                   Expanded(
                     child: Text(
@@ -270,59 +293,97 @@ class _VerseSearchWidgetState extends State<VerseSearchWidget> {
                                   const SizedBox(height: 8.0),
                               itemBuilder: (context, index) {
                                 final verse = _results[index];
-                                final reference = getJsonField(
-                                        verse, r'''$.reference''')
-                                    .toString();
-                                final text =
-                                    getJsonField(verse, r'''$.text''')
-                                        .toString();
-
-                                return InkWell(
-                                  splashColor: Colors.transparent,
-                                  focusColor: Colors.transparent,
-                                  hoverColor: Colors.transparent,
-                                  highlightColor: Colors.transparent,
-                                  borderRadius: BorderRadius.circular(12.0),
-                                  onTap: () => _openResult(verse),
-                                  child: Container(
-                                    width: double.infinity,
-                                    padding: const EdgeInsets.all(14.0),
-                                    decoration: BoxDecoration(
-                                      color: tileBg,
-                                      borderRadius:
-                                          BorderRadius.circular(12.0),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          reference,
-                                          style: GoogleFonts.interTight(
-                                            color: primaryTextColor,
-                                            fontSize: 14.0,
-                                            fontWeight: FontWeight.w700,
-                                          ),
+                                final header = _sectionHeader(index);
+                                final tile = _verseTile(verse, primaryTextColor,
+                                    secondaryTextColor, tileBg);
+                                if (header == null) return tile;
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Padding(
+                                      padding: EdgeInsets.only(
+                                          top: index == 0 ? 0.0 : 12.0,
+                                          bottom: 8.0),
+                                      child: Text(
+                                        header,
+                                        style: GoogleFonts.interTight(
+                                          color: secondaryTextColor,
+                                          fontSize: 13.0,
+                                          fontWeight: FontWeight.w700,
+                                          letterSpacing: 0.4,
                                         ),
-                                        const SizedBox(height: 4.0),
-                                        Text(
-                                          text.trim(),
-                                          maxLines: 3,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: GoogleFonts.notoSerif(
-                                            color: secondaryTextColor,
-                                            fontSize: 14.0,
-                                            height: 1.4,
-                                          ),
-                                        ),
-                                      ],
+                                      ),
                                     ),
-                                  ),
+                                    tile,
+                                  ],
                                 );
                               },
                             ),
         ),
       ],
     );
+  }
+
+  /// The heading shown above result [index] in topic results, if any.
+  String? _sectionHeader(int index) {
+    final topic = _shownTopic;
+    if (topic == null) return null;
+    final allCount = _results.length - _keyCount;
+    if (index == 0 && _keyCount > 0) return 'KEY VERSES';
+    if (index == _keyCount && allCount > 0) {
+      return 'ALL VERSES ABOUT ${topic.toUpperCase()} · $allCount';
+    }
+    return null;
+  }
+
+  Widget _verseTile(dynamic verse, Color primaryTextColor,
+      Color secondaryTextColor, Color tileBg) {
+    {
+      {
+        final reference = getJsonField(verse, r'''$.reference''').toString();
+        final text = getJsonField(verse, r'''$.text''').toString();
+
+        return InkWell(
+          splashColor: Colors.transparent,
+          focusColor: Colors.transparent,
+          hoverColor: Colors.transparent,
+          highlightColor: Colors.transparent,
+          borderRadius: BorderRadius.circular(12.0),
+          onTap: () => _openResult(verse),
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14.0),
+            decoration: BoxDecoration(
+              color: tileBg,
+              borderRadius: BorderRadius.circular(12.0),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  reference,
+                  style: GoogleFonts.interTight(
+                    color: primaryTextColor,
+                    fontSize: 14.0,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4.0),
+                Text(
+                  text.trim(),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.notoSerif(
+                    color: secondaryTextColor,
+                    fontSize: 14.0,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+    }
   }
 }

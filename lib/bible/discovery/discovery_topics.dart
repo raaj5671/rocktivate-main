@@ -5,9 +5,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '/bible/verse_search/verse_search_widget.dart';
 import '/flutter_flow/flutter_flow_theme.dart';
 import '/flutter_flow/flutter_flow_util.dart';
-import '/index.dart';
 
 const kBibleContinueReadingPrefsKey = 'bible_continue_reading';
+
+// Translation Discovery searches before the reader has opened any: the
+// Berean Standard Bible, a modern public-domain translation.
+const _kDefaultDiscoveryBibleId = 'bba9f40183526463-01';
+const _kDefaultDiscoveryVersion = 'BSB';
 
 class DiscoveryTopic {
   const DiscoveryTopic(this.label, this.color);
@@ -88,8 +92,8 @@ class DiscoveryTopicCard extends StatelessWidget {
 
 // Runs a verse search for the tapped Discovery topic, reusing whichever
 // translation the reader was last in (same "continue reading" prefs entry
-// the Bible Explore tile used to read). With no prior reading session
-// there's no translation to search yet, so send them to pick one first.
+// the Bible Explore tile used to read). With no prior reading session it
+// searches the default translation (BSB).
 Future<void> searchDiscoveryTopic(BuildContext context, String topic) async {
   final prefs = await SharedPreferences.getInstance();
   final raw = prefs.getString(kBibleContinueReadingPrefsKey);
@@ -101,13 +105,13 @@ Future<void> searchDiscoveryTopic(BuildContext context, String topic) async {
       continueEntry = null;
     }
   }
-  final bibleId = continueEntry?['bibleId']?.toString();
-  if (!context.mounted) return;
+  var bibleId = continueEntry?['bibleId']?.toString();
+  var version = continueEntry?['version']?.toString();
   if (bibleId == null || bibleId.isEmpty) {
-    context.pushNamed(BiblesWidget.routeName);
-    return;
+    bibleId = _kDefaultDiscoveryBibleId;
+    version = _kDefaultDiscoveryVersion;
   }
-  final version = continueEntry?['version']?.toString();
+  if (!context.mounted) return;
 
   showModalBottomSheet(
     context: context,
@@ -151,6 +155,7 @@ Future<void> searchDiscoveryTopic(BuildContext context, String topic) async {
                       bibleId: bibleId,
                       version: version,
                       initialQuery: topic,
+                      topic: topic,
                     ),
                   ),
                 ],

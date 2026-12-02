@@ -243,9 +243,16 @@ class ChapterDataCall {
 }
 
 class SearchCall {
+  // limit is at most 200 per page; page through with offset. fuzziness '0'
+  // matches the word and its forms only ("love" finds "loved", not "live");
+  // sort 'canonical' returns verses in Bible order.
   Future<ApiCallResponse> call({
     String? bibleID = '',
     String? query = '',
+    int limit = 20,
+    int? offset,
+    String? fuzziness,
+    String? sort,
   }) async {
     final baseUrl = BibleAPIGroup.getBaseUrl();
 
@@ -258,7 +265,10 @@ class SearchCall {
       },
       params: {
         'query': query,
-        'limit': '20',
+        'limit': '$limit',
+        if (offset != null) 'offset': '$offset',
+        if (fuzziness != null) 'fuzziness': fuzziness,
+        if (sort != null) 'sort': sort,
       },
       returnBody: true,
       encodeBodyUtf8: false,
@@ -274,12 +284,19 @@ class SearchCall {
         r'''$.data.verses''',
         true,
       ) as List?;
+  int? total(dynamic response) => castToType<int>(getJsonField(
+        response,
+        r'''$.data.total''',
+      ));
 }
 
 class VerseCall {
+  // plainText returns the verse as plain text, without verse numbers,
+  // titles or notes (the default content is HTML).
   Future<ApiCallResponse> call({
     String? bibleID = '',
     String? verseID = '',
+    bool plainText = false,
   }) async {
     final baseUrl = BibleAPIGroup.getBaseUrl();
 
@@ -290,7 +307,14 @@ class VerseCall {
       headers: {
         'api-key': 'QK2RbB3vPy_TIO7IhXuPf',
       },
-      params: {},
+      params: {
+        if (plainText) ...{
+          'content-type': 'text',
+          'include-verse-numbers': 'false',
+          'include-titles': 'false',
+          'include-notes': 'false',
+        },
+      },
       returnBody: true,
       encodeBodyUtf8: false,
       decodeUtf8: false,
@@ -307,6 +331,10 @@ class VerseCall {
   String? reference(dynamic response) => castToType<String>(getJsonField(
         response,
         r'''$.data.reference''',
+      ));
+  String? chapterId(dynamic response) => castToType<String>(getJsonField(
+        response,
+        r'''$.data.chapterId''',
       ));
 }
 
