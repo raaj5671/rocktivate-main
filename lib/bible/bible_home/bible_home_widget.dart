@@ -16,13 +16,24 @@ import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'verse_of_day_card.dart';
-import 'mood_messages.dart';
 import 'mood_wheel.dart';
 import 'bible_home_model.dart';
 export 'bible_home_model.dart';
 
 const _kVerseFavoritesPrefsKey = 'bible_verse_favorites_v2';
-const _kMoodWheelOptions = ['Joyful', 'Hopeful', 'Peaceful', 'Grateful'];
+const _kMoodWheelOptions = [
+  'Joyful',
+  'Hopeful',
+  'Peaceful',
+  'Grateful',
+  'Sad',
+  'Grieving',
+  'Lonely',
+  'Disappointed',
+  'Depressed',
+  'Anxious',
+  'Weary',
+];
 // Home shows a teaser; "Browse All" opens the full grid (DiscoveryWidget).
 const _kDiscoveryPreviewCount = 6;
 
@@ -44,8 +55,8 @@ class _BibleHomeWidgetState extends State<BibleHomeWidget> with RouteAware {
   int _savedVersesCount = 0;
   int _recentVersesCount = 0;
 
-  // Spoken mood message ("Jesus talks") for the mood wheel's play button,
-  // played from pre-recorded MP3s (see mood_messages.dart).
+  // Spoken mood message ("Jesus talks") for the mood wheel's play button.
+  // Every message is generated fresh by the mood-voice Edge Function.
   final AudioPlayer _moodPlayer = AudioPlayer();
   bool _isMoodPlaying = false;
   bool _audioSessionReady = false;
@@ -89,8 +100,6 @@ class _BibleHomeWidgetState extends State<BibleHomeWidget> with RouteAware {
       await _stopMoodMessage();
       return;
     }
-    final message = kMoodMessages[_model.selectedMood];
-    if (message == null) return;
     HapticFeedback.lightImpact();
     setState(() => _isMoodPlaying = true);
     try {
@@ -100,8 +109,16 @@ class _BibleHomeWidgetState extends State<BibleHomeWidget> with RouteAware {
       if (liveFile != null) {
         await _moodPlayer.setFilePath(liveFile.path);
       } else {
-        // Offline or the function failed: play the bundled clip instead.
-        await _moodPlayer.setAsset(message.audioAsset);
+        // Offline or the function failed.
+        setState(() => _isMoodPlaying = false);
+        // Replace, don't stack, the notice when play is pressed again.
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(const SnackBar(
+            content: Text(
+                "Couldn't load this message. Check your connection and try again."),
+          ));
+        return;
       }
       if (!mounted || !_isMoodPlaying) return;
       // play() completes when playback stops, so don't await it.
@@ -111,14 +128,13 @@ class _BibleHomeWidgetState extends State<BibleHomeWidget> with RouteAware {
     }
   }
 
-  /// Asks the `mood-voice` Edge Function for a fresh message or verse for
-  /// [mood], spoken in Bill's voice. Returns the saved MP3, or null on any
-  /// failure so the caller can fall back to the bundled clip.
+  /// Asks the `mood-voice` Edge Function for a fresh message for [mood]: a
+  /// verse followed by Jesus' advice drawn from it, spoken in Bill's voice.
+  /// Returns the saved MP3, or null on any failure.
   Future<File?> _fetchLiveMoodAudio(String mood) async {
     try {
-      final response = await SupaFlow.client.functions
-          .invoke('mood-voice', body: {'mood': mood})
-          .timeout(const Duration(seconds: 25));
+      final response = await SupaFlow.client.functions.invoke('mood-voice',
+          body: {'mood': mood}).timeout(const Duration(seconds: 40));
       final data = response.data;
       if (data is! Map || data['audio'] is! String) return null;
       final dir = await getTemporaryDirectory();
@@ -243,7 +259,8 @@ class _BibleHomeWidgetState extends State<BibleHomeWidget> with RouteAware {
           color: FlutterFlowTheme.of(context).secondaryBackground,
           borderRadius: BorderRadius.circular(18.0),
           border: Border.all(
-            color: FlutterFlowTheme.of(context).alternate.withValues(alpha: 0.6),
+            color:
+                FlutterFlowTheme.of(context).alternate.withValues(alpha: 0.6),
           ),
         ),
         child: Row(
@@ -399,8 +416,7 @@ class _BibleHomeWidgetState extends State<BibleHomeWidget> with RouteAware {
                             Text(
                               '$greetingText, $greetingName',
                               style: GoogleFonts.interTight(
-                                color:
-                                    FlutterFlowTheme.of(context).primaryText,
+                                color: FlutterFlowTheme.of(context).primaryText,
                                 fontSize: 18.0,
                                 fontWeight: FontWeight.w700,
                               ),
@@ -408,8 +424,8 @@ class _BibleHomeWidgetState extends State<BibleHomeWidget> with RouteAware {
                             Text(
                               "Glad you're here",
                               style: GoogleFonts.inter(
-                                color: FlutterFlowTheme.of(context)
-                                    .secondaryText,
+                                color:
+                                    FlutterFlowTheme.of(context).secondaryText,
                                 fontSize: 13.0,
                               ),
                             ),
@@ -577,15 +593,16 @@ class _BibleHomeWidgetState extends State<BibleHomeWidget> with RouteAware {
                               ),
                               InkWell(
                                 borderRadius: BorderRadius.circular(8.0),
-                                onTap: () =>
-                                    context.pushNamed(DiscoveryWidget.routeName),
+                                onTap: () => context
+                                    .pushNamed(DiscoveryWidget.routeName),
                                 child: Padding(
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 4.0, vertical: 4.0),
                                   child: Text(
                                     'Browse All',
                                     style: GoogleFonts.interTight(
-                                      color: FlutterFlowTheme.of(context).primary,
+                                      color:
+                                          FlutterFlowTheme.of(context).primary,
                                       fontSize: 13.5,
                                       fontWeight: FontWeight.w700,
                                     ),
@@ -614,8 +631,8 @@ class _BibleHomeWidgetState extends State<BibleHomeWidget> with RouteAware {
                               childAspectRatio: 15 / 7,
                             ),
                             itemCount: _kDiscoveryPreviewCount,
-                            itemBuilder: (context, index) =>
-                                DiscoveryTopicCard(topic: kDiscoveryTopics[index]),
+                            itemBuilder: (context, index) => DiscoveryTopicCard(
+                                topic: kDiscoveryTopics[index]),
                           ),
                         ),
                       ],

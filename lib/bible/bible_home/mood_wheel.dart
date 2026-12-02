@@ -74,8 +74,8 @@ class _MoodWheelState extends State<MoodWheel>
     super.dispose();
   }
 
-  void _selectFromLocalPosition(Offset localPosition, double areaSize) {
-    final center = Offset(areaSize / 2, areaSize / 2);
+  void _selectFromLocalPosition(Offset localPosition, Size area) {
+    final center = area.center(Offset.zero);
     final delta = localPosition - center;
     if (delta.distance < 12) {
       // Ignore drags too close to the center to avoid a jumpy selection.
@@ -99,26 +99,92 @@ class _MoodWheelState extends State<MoodWheel>
     widget.onPlayPressed?.call();
   }
 
+  /// The style of a mood label. Layout always measures the bold (selected)
+  /// style, so a label doesn't shift when it becomes selected.
+  TextStyle _labelStyle(bool selected) => GoogleFonts.inter(
+        fontSize: widget.moods.length > 6 ? 14.0 : 17.0,
+        fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+      );
+
+  /// Places the ring and every label for the width available.
+  ///
+  /// Each label sits outside its dot with the same gap, [_kLabelGap],
+  /// between the ring and the label's nearest edge, whatever the word's
+  /// length or its position around the ring. If the longest side labels
+  /// wouldn't fit across [maxWidth], the ring shrinks to make room.
+  _WheelLayout _layout(double maxWidth) {
+    final style = _labelStyle(true);
+    final sizes = [
+      for (final mood in widget.moods)
+        (TextPainter(
+          text: TextSpan(text: mood, style: style),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+        )..layout())
+            .size,
+    ];
+
+    // How far a label's centre sits beyond (ring + gap) along its angle,
+    // so that its nearest edge is exactly at (ring + gap).
+    double push(Size size, double ux, double uy) =>
+        ux.abs() * size.width / 2 + uy.abs() * size.height / 2;
+
+    var radius = widget.diameter / 2;
+    final halfWidth =
+        maxWidth.isFinite ? maxWidth / 2 - _kSideMargin : double.infinity;
+    for (var i = 0; i < widget.moods.length; i++) {
+      final ux = math.sin(_sectorAngle * i), uy = -math.cos(_sectorAngle * i);
+      if (ux.abs() < 0.01) continue;
+      final size = sizes[i];
+      final fit = (halfWidth - size.width / 2) / ux.abs() -
+          push(size, ux, uy) -
+          _kLabelGap;
+      radius = math.min(radius, fit);
+    }
+    radius = math.max(radius, 70.0);
+
+    final centers = <Offset>[];
+    var halfW = radius + 10.0, halfH = radius + 10.0;
+    for (var i = 0; i < widget.moods.length; i++) {
+      final ux = math.sin(_sectorAngle * i), uy = -math.cos(_sectorAngle * i);
+      final size = sizes[i];
+      final distance = radius + _kLabelGap + push(size, ux, uy);
+      final center = Offset(ux * distance, uy * distance);
+      centers.add(center);
+      halfW = math.max(halfW, center.dx.abs() + size.width / 2);
+      halfH = math.max(halfH, center.dy.abs() + size.height / 2);
+    }
+    return _WheelLayout(
+      radius: radius,
+      area: Size(halfW * 2, halfH * 2),
+      labelCenters: centers,
+      labelSizes: sizes,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = FlutterFlowTheme.of(context);
-    // Extra room around the ring for the outside mood labels.
-    final areaSize = widget.diameter + 120.0;
-    final ringRadius = widget.diameter / 2;
     final selectedAngle = _sectorAngle * _selectedIndex;
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SizedBox(
-          width: areaSize,
-          height: areaSize,
+    return LayoutBuilder(builder: (context, constraints) {
+      final layout = _layout(constraints.maxWidth);
+      final area = layout.area;
+      final origin = area.center(Offset.zero);
+      final ringRadius = layout.radius;
+      final diameter = ringRadius * 2;
+
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: _kVerticalMargin),
+        child: SizedBox(
+          width: area.width,
+          height: area.height,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onPanStart: (details) =>
-                _selectFromLocalPosition(details.localPosition, areaSize),
+                _selectFromLocalPosition(details.localPosition, area),
             onPanUpdate: (details) =>
-                _selectFromLocalPosition(details.localPosition, areaSize),
+                _selectFromLocalPosition(details.localPosition, area),
             child: AnimatedBuilder(
               animation: _pulseController,
               builder: (context, _) {
@@ -130,8 +196,8 @@ class _MoodWheelState extends State<MoodWheel>
                     // Soft ambient glow behind the ring; breathes while
                     // "listening" so silence doesn't read as broken.
                     Container(
-                      width: widget.diameter * 0.86,
-                      height: widget.diameter * 0.86,
+                      width: diameter * 0.86,
+                      height: diameter * 0.86,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         boxShadow: [
@@ -146,7 +212,7 @@ class _MoodWheelState extends State<MoodWheel>
                       ),
                     ),
                     CustomPaint(
-                      size: Size(widget.diameter, widget.diameter),
+                      size: Size(diameter, diameter),
                       painter: _MoodRingPainter(
                         progressAngle: selectedAngle,
                         glowColors: [_kWheelGlow, _kWheelGlow],
@@ -157,21 +223,23 @@ class _MoodWheelState extends State<MoodWheel>
                     ),
                     for (var i = 0; i < widget.moods.length; i++)
                       _MoodDot(
-                        angle: _sectorAngle * i,
-                        radius: ringRadius,
-                        areaSize: areaSize,
+                        center: origin +
+                            Offset(math.sin(_sectorAngle * i),
+                                    -math.cos(_sectorAngle * i)) *
+                                ringRadius,
                         selected: i == _selectedIndex,
                         color: _kWheelGold,
                       ),
                     for (var i = 0; i < widget.moods.length; i++)
                       _MoodLabel(
                         label: widget.moods[i],
-                        angle: _sectorAngle * i,
-                        radius: ringRadius,
-                        areaSize: areaSize,
-                        selected: i == _selectedIndex,
-                        selectedColor: theme.primaryText,
-                        unselectedColor: theme.secondaryText,
+                        center: origin + layout.labelCenters[i],
+                        size: layout.labelSizes[i],
+                        style: _labelStyle(i == _selectedIndex).copyWith(
+                          color: i == _selectedIndex
+                              ? theme.primaryText
+                              : theme.secondaryText,
+                        ),
                       ),
                     _PlayButton(
                       isPlaying: _isPlaying,
@@ -184,9 +252,31 @@ class _MoodWheelState extends State<MoodWheel>
             ),
           ),
         ),
-      ],
-    );
+      );
+    });
   }
+}
+
+// Space between the ring and the nearest edge of each mood label.
+const _kLabelGap = 16.0;
+// Labels keep at least this far from the sides of the screen (the page's
+// own side padding), and the wheel keeps this much space above and below.
+const _kSideMargin = 24.0;
+const _kVerticalMargin = 12.0;
+
+class _WheelLayout {
+  const _WheelLayout({
+    required this.radius,
+    required this.area,
+    required this.labelCenters,
+    required this.labelSizes,
+  });
+
+  final double radius;
+  final Size area;
+  // Relative to the ring's centre.
+  final List<Offset> labelCenters;
+  final List<Size> labelSizes;
 }
 
 class _MoodRingPainter extends CustomPainter {
@@ -256,28 +346,22 @@ class _MoodRingPainter extends CustomPainter {
 
 class _MoodDot extends StatelessWidget {
   const _MoodDot({
-    required this.angle,
-    required this.radius,
-    required this.areaSize,
+    required this.center,
     required this.selected,
     required this.color,
   });
 
-  final double angle;
-  final double radius;
-  final double areaSize;
+  final Offset center;
   final bool selected;
   final Color color;
 
   @override
   Widget build(BuildContext context) {
-    final dx = radius * math.sin(angle);
-    final dy = -radius * math.cos(angle);
     final size = selected ? 16.0 : 9.0;
 
     return Positioned(
-      left: areaSize / 2 + dx - size / 2,
-      top: areaSize / 2 + dy - size / 2,
+      left: center.dx - size / 2,
+      top: center.dy - size / 2,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         width: size,
@@ -302,46 +386,30 @@ class _MoodDot extends StatelessWidget {
 class _MoodLabel extends StatelessWidget {
   const _MoodLabel({
     required this.label,
-    required this.angle,
-    required this.radius,
-    required this.areaSize,
-    required this.selected,
-    required this.selectedColor,
-    required this.unselectedColor,
+    required this.center,
+    required this.size,
+    required this.style,
   });
 
   final String label;
-  final double angle;
-  final double radius;
-  final double areaSize;
-  final bool selected;
-  final Color selectedColor;
-  final Color unselectedColor;
+  // Where the label's centre goes, and the size it was measured at.
+  final Offset center;
+  final Size size;
+  final TextStyle style;
 
   @override
   Widget build(BuildContext context) {
-    // Labels sit just outside the ring, at the same angle as their dot.
-    final labelRadius = radius + 38.0;
-    final dx = labelRadius * math.sin(angle);
-    final dy = -labelRadius * math.cos(angle);
-    const labelWidth = 104.0;
-
     return Positioned(
-      left: areaSize / 2 + dx - labelWidth / 2,
-      top: areaSize / 2 + dy - 11.0,
-      child: SizedBox(
-        width: labelWidth,
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: GoogleFonts.inter(
-            fontSize: 17.0,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-            color: selected ? selectedColor : unselectedColor,
-          ),
-        ),
+      left: center.dx - size.width / 2,
+      top: center.dy - size.height / 2,
+      width: size.width + 1.0, // rounding headroom so it never wraps
+      height: size.height,
+      child: Text(
+        label,
+        textAlign: TextAlign.center,
+        maxLines: 1,
+        softWrap: false,
+        style: style,
       ),
     );
   }

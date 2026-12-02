@@ -1,18 +1,32 @@
 // Supabase Edge Function: mood-voice
 //
-// POST { "mood": "Joyful" | "Hopeful" | "Peaceful" | "Grateful" }
-// -> 200 { text, source: "message" | "verse", reference, audio: <base64 mp3> }
+// POST { "mood": one of MOODS below }
+// -> 200 { text, verse, advice, reference, audio: <base64 mp3> }
 //
-// Each call returns something new for the mood: either a fresh, gentle
-// first-person message written by Claude, or one of Jesus' own words from the
-// Gospels (World English Bible, public domain), spoken in the ElevenLabs
-// "Bill" voice. The API keys live only in this function's secrets:
+// Each call picks one of Jesus' own words for the mood from the Gospels
+// (World English Bible, public domain), then Claude writes fresh advice from
+// Jesus based on that verse. The verse and advice are spoken together, about
+// 20 to 30 seconds, in the ElevenLabs "Bill" voice.
+//
+// The API keys live only in this function's secrets:
 //   supabase secrets set ANTHROPIC_API_KEY=... ELEVENLABS_API_KEY=...
 
 import Anthropic from "npm:@anthropic-ai/sdk@1.8.0";
 
 const ELEVENLABS_VOICE_ID = "pqHfZKP75CvOlQylNhV4"; // "Bill"
-const MOODS = ["Joyful", "Hopeful", "Peaceful", "Grateful"] as const;
+const MOODS = [
+  "Joyful",
+  "Hopeful",
+  "Peaceful",
+  "Grateful",
+  "Sad",
+  "Grieving",
+  "Lonely",
+  "Disappointed",
+  "Depressed",
+  "Anxious",
+  "Weary",
+] as const;
 type Mood = (typeof MOODS)[number];
 
 // Jesus' words, World English Bible (public domain).
@@ -81,40 +95,155 @@ const VERSES: Record<Mood, { text: string; reference: string }[]> = {
       reference: "Matthew 6:8",
     },
   ],
-};
-
-// Passages Claude may draw on, so successive messages vary in theme.
-const INSPIRATIONS: Record<Mood, string[]> = {
-  Joyful: ["John 15:11", "John 16:22", "Luke 15:7", "John 10:10", "Luke 10:20"],
-  Hopeful: ["John 16:33", "Revelation 21:5", "Matthew 28:20", "John 14:2-3", "Mark 9:23"],
-  Peaceful: ["John 14:27", "Matthew 11:28-29", "Mark 4:39", "Matthew 6:34", "Luke 10:41-42"],
-  Grateful: ["Luke 17:15-19", "Matthew 6:26", "John 6:11", "Matthew 6:8", "Luke 12:27"],
+  Sad: [
+    {
+      text: "Blessed are those who mourn, for they shall be comforted.",
+      reference: "Matthew 5:4",
+    },
+    {
+      text: "You will be sorrowful, but your sorrow will be turned into joy.",
+      reference: "John 16:20",
+    },
+    {
+      text: "Come to me, all you who labor and are heavily burdened, and I will give you rest.",
+      reference: "Matthew 11:28",
+    },
+  ],
+  Grieving: [
+    {
+      text: "Blessed are those who mourn, for they shall be comforted.",
+      reference: "Matthew 5:4",
+    },
+    {
+      text: "I am the resurrection and the life. He who believes in me will still live, even if he dies.",
+      reference: "John 11:25",
+    },
+    {
+      text: "In my Father's house are many homes. If it weren't so, I would have told you. I am going to prepare a place for you.",
+      reference: "John 14:2",
+    },
+    {
+      text: "I will see you again, and your heart will rejoice, and no one will take your joy away from you.",
+      reference: "John 16:22",
+    },
+  ],
+  Lonely: [
+    {
+      text: "I will not leave you orphans. I will come to you.",
+      reference: "John 14:18",
+    },
+    {
+      text: "Behold, I am with you always, even to the end of the age.",
+      reference: "Matthew 28:20",
+    },
+    {
+      text: "I am the good shepherd. I know my own, and I'm known by my own.",
+      reference: "John 10:14",
+    },
+  ],
+  Disappointed: [
+    {
+      text: "You don't know what I am doing now, but you will understand later.",
+      reference: "John 13:7",
+    },
+    {
+      text: "With men this is impossible, but with God all things are possible.",
+      reference: "Matthew 19:26",
+    },
+    {
+      text: "Put out into the deep, and let down your nets for a catch.",
+      reference: "Luke 5:4",
+    },
+    {
+      text: "If you can believe, all things are possible to him who believes.",
+      reference: "Mark 9:23",
+    },
+  ],
+  Depressed: [
+    {
+      text: "Come to me, all you who labor and are heavily burdened, and I will give you rest.",
+      reference: "Matthew 11:28",
+    },
+    {
+      text: "He who comes to me I will in no way throw out.",
+      reference: "John 6:37",
+    },
+    {
+      text: "I am the light of the world. He who follows me will not walk in the darkness, but will have the light of life.",
+      reference: "John 8:12",
+    },
+  ],
+  Anxious: [
+    {
+      text: "Therefore don't be anxious for tomorrow, for tomorrow will be anxious for itself.",
+      reference: "Matthew 6:34",
+    },
+    {
+      text: "Don't let your heart be troubled. Believe in God. Believe also in me.",
+      reference: "John 14:1",
+    },
+    {
+      text: "The very hairs of your head are all counted. Therefore don't be afraid. You are of more value than many sparrows.",
+      reference: "Luke 12:7",
+    },
+  ],
+  Weary: [
+    {
+      text: "Come to me, all you who labor and are heavily burdened, and I will give you rest. Take my yoke upon you and learn from me, for I am gentle and lowly in heart; and you will find rest for your souls.",
+      reference: "Matthew 11:28-29",
+    },
+    {
+      text: "You come apart into a deserted place, and rest awhile.",
+      reference: "Mark 6:31",
+    },
+    {
+      text: "For my yoke is easy, and my burden is light.",
+      reference: "Matthew 11:30",
+    },
+  ],
 };
 
 const SYSTEM_PROMPT = `You write short spoken messages for a Christian devotional app. \
-The listener chose how they feel today, and the message is read aloud in Jesus' \
-voice, speaking warmly and personally to them.
+The listener chose how they feel today. A verse of Jesus' own words is read to them \
+first, and your words follow straight after it, spoken in Jesus' voice as advice \
+from him directly to them.
 
-Write in the first person as Jesus, gently and simply, the way he speaks in the \
-Gospels: tender, unhurried, never preachy. Ground the message in the passage \
-you are given, but put it in your own words; do not quote scripture verbatim and \
-do not mention chapter or verse. Do not invent new doctrine, prophecies or \
-promises the Gospels do not make.
+Speak in the first person as Jesus, warmly and personally, the way he speaks in \
+the Gospels: tender, unhurried, never preachy. Build your words on the verse: \
+draw out what it means for someone who feels this way today, and give them one \
+or two simple, practical things to hold on to or do. Do not repeat the verse, \
+do not quote other scripture verbatim, and do not mention chapter or verse. Do \
+not invent new doctrine, prophecies or promises the Gospels do not make.
 
-The message is about 50 to 60 words, roughly 20 seconds when spoken slowly. \
-It begins with "My child," and ends on a sentence of comfort or blessing. \
-Because it is converted to speech, use only plain sentences with commas and \
-periods: no quotation marks, dashes, lists, emoji or headings. \
-Reply with the message only.`;
+When the listener is sad, grieving, lonely, disappointed, depressed, anxious or \
+weary, meet them in it: do not tell them to cheer up, do not promise the feeling \
+will vanish, and never suggest it comes from a lack of faith. When they are \
+grieving, honour the one they miss and their love for them. When they feel \
+depressed, gently encourage them to let someone they trust walk with them too.
+
+Begin with "My child," and end on a sentence of comfort or blessing. Because it \
+is converted to speech, use only plain sentences with commas and periods: no \
+quotation marks, dashes, lists, emoji or headings. Reply with the message only.`;
 
 const anthropic = new Anthropic({ apiKey: Deno.env.get("ANTHROPIC_API_KEY") });
+
+// Verse plus advice should last 20 to 30 seconds when spoken at Bill's slow
+// pace (about 130 words a minute), so about 70 words in all.
+const TOTAL_WORDS = 70;
 
 function pick<T>(items: T[]): T {
   return items[Math.floor(Math.random() * items.length)];
 }
 
-async function writeMessage(mood: Mood): Promise<{ text: string; reference: string } | null> {
-  const passage = pick(INSPIRATIONS[mood]);
+function wordCount(text: string): number {
+  return text.trim().split(/\s+/).length;
+}
+
+async function writeAdvice(
+  mood: Mood,
+  verse: { text: string; reference: string },
+): Promise<string | null> {
+  const target = Math.min(60, Math.max(40, TOTAL_WORDS - wordCount(verse.text)));
   try {
     const response = await anthropic.beta.messages.create({
       model: "claude-opus-5-5",
@@ -126,7 +255,10 @@ async function writeMessage(mood: Mood): Promise<{ text: string; reference: stri
       system: SYSTEM_PROMPT,
       messages: [{
         role: "user",
-        content: `The listener feels ${mood.toLowerCase()} today. Draw on ${passage}.`,
+        content:
+          `The listener feels ${mood.toLowerCase()} today.\n\n` +
+          `The verse read to them first (${verse.reference}): ${verse.text}\n\n` +
+          `Write what you say next, about ${target} words.`,
       }],
     });
     if (response.stop_reason === "refusal") return null;
@@ -134,7 +266,7 @@ async function writeMessage(mood: Mood): Promise<{ text: string; reference: stri
       .flatMap((block) => (block.type === "text" ? [block.text] : []))
       .join(" ")
       .trim();
-    return text ? { text, reference: passage } : null;
+    return text || null;
   } catch (error) {
     if (error instanceof Anthropic.RateLimitError) {
       console.error("Claude rate limited");
@@ -199,18 +331,15 @@ Deno.serve(async (req) => {
   }
   const m = mood as Mood;
 
-  // Half the time a verse, half the time a fresh message; a failed message
-  // falls back to a verse so the button always says something.
-  let source: "message" | "verse" = Math.random() < 0.5 ? "message" : "verse";
-  let content = source === "message" ? await writeMessage(m) : null;
-  if (!content) {
-    source = "verse";
-    content = pick(VERSES[m]);
-  }
+  // A verse, then Jesus' advice on it, written fresh every time.
+  const verse = pick(VERSES[m]);
+  const advice = await writeAdvice(m, verse);
+  if (!advice) return json({ error: "Message generation failed" }, 502);
+  const text = `${verse.text} ${advice}`;
 
   try {
-    const audio = await speak(content.text);
-    return json({ text: content.text, source, reference: content.reference, audio: toBase64(audio) });
+    const audio = await speak(text);
+    return json({ text, verse: verse.text, advice, reference: verse.reference, audio: toBase64(audio) });
   } catch (error) {
     console.error(error);
     return json({ error: "Voice generation failed" }, 502);
