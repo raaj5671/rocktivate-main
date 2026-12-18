@@ -3,8 +3,8 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 
 import '/flutter_flow/flutter_flow_util.dart';
+import '/backend/supabase/supabase.dart';
 import 'api_manager.dart';
-import 'api_secrets.dart';
 
 export 'api_manager.dart' show ApiCallResponse;
 
@@ -341,9 +341,14 @@ class VerseCall {
 /// End Bible API Group Code
 
 // Despite the name (kept as-is so every call site — AIResponseWidget, the
-// Bible feature's Ask AI / Compare actions — didn't need touching), this now
-// calls Anthropic's Claude Messages API rather than OpenAI's.
+// Bible feature's Ask AI / Compare actions — didn't need touching), this calls
+// Claude through the `ask-ai` Supabase Edge Function, which holds the API key
+// and only answers signed-in users. Its reply has the same shape as Claude's
+// response, so [aIResponse] reads it unchanged.
 class ChatGPTCall {
+  static const _askAiUrl =
+      'https://yfmttkhyygbpcbweczkw.supabase.co/functions/v1/ask-ai';
+
   static Future<ApiCallResponse> call({
     String? userPrompt = '',
     // Full multi-turn conversation as {'role': 'user'|'assistant', 'content':
@@ -356,30 +361,18 @@ class ChatGPTCall {
         [
           {'role': 'user', 'content': userPrompt ?? ''}
         ];
-    final messagesJson = turns
-        .map((turn) => '{"role": "${turn['role']}", '
-            '"content": "${escapeStringForJson(turn['content'])}"}')
-        .join(',\n    ');
-    final ffApiRequestBody = '''
-{
-  "model": "claude-haiku-4-5-20251001",
-  "max_tokens": 1024,
-  "system": "You are a helpful assistant. You must always respond as a bible scholor with helpful biblically corrrect and thologically correct information",
-  "messages": [
-    $messagesJson
-  ]
-}''';
+    final accessToken = SupaFlow.client.auth.currentSession?.accessToken ?? '';
+
     return ApiManager.instance.makeApiCall(
       callName: 'ChatGPT',
-      apiUrl: 'https://api.anthropic.com/v1/messages',
+      apiUrl: _askAiUrl,
       callType: ApiCallType.POST,
       headers: {
-        'x-api-key': claudeApiKey,
-        'anthropic-version': '2023-06-01',
+        'Authorization': 'Bearer $accessToken',
         'Content-Type': 'application/json',
       },
       params: {},
-      body: ffApiRequestBody,
+      body: jsonEncode({'messages': turns}),
       bodyType: BodyType.JSON,
       returnBody: true,
       encodeBodyUtf8: false,
